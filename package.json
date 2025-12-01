@@ -1,5 +1,5 @@
 {
-  "name": "cloaked-collectible-bazaar",
+  "name": "obscura",
   "version": "1.0.0",
   "description": "Privacy-preserving NFT auction marketplace with FHE technology",
   "main": "index.js",
@@ -8,6 +8,9 @@
     "deploy": "hardhat run scripts/deploy.js --network sepolia",
     "deploy:local": "hardhat run scripts/deploy.js --network localhost",
     "test": "hardhat test",
+    "test:unit": "hardhat test test/PrivateAuction.test.js",
+    "test:edge": "hardhat test test/PrivateAuction.edge.test.js",
+    "test:gas": "REPORT_GAS=true hardhat test",
     "node": "hardhat node",
     "clean": "hardhat clean",
     "verify": "hardhat verify --network sepolia"
@@ -23,13 +26,15 @@
   "author": "",
   "license": "MIT",
   "devDependencies": {
+    "@fhevm/hardhat-plugin": "0.3.0-1",
     "@nomicfoundation/hardhat-toolbox": "^5.0.0",
-    "@nomicfoundation/hardhat-verify": "^2.0.0",
     "dotenv": "^16.4.5",
-    "hardhat": "^2.22.0"
+    "hardhat": "^2.26.3"
   },
   "dependencies": {
-    "@fhevm/solidity": "^0.8.0",
-    "@zama-fhe/oracle-solidity": "^0.2.0"
+    "@fhevm/solidity": "^0.9.1",
+    "@zama-fhe/relayer-sdk": "0.3.0-5",
+    "dotenv": "^16.4.5",
+    "ethers": "^6.13.4"
   }
 }

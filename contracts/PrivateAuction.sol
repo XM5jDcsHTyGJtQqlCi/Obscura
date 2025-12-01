@@ -2,9 +2,9 @@
 pragma solidity ^0.8.24;
 
 import { FHE, ebool, euint64, externalEuint64 } from "@fhevm/solidity/lib/FHE.sol";
-import { SepoliaConfig } from "@fhevm/solidity/config/ZamaConfig.sol";
+import { ZamaEthereumConfig } from "@fhevm/solidity/config/ZamaConfig.sol";
 
-contract PrivateAuction is SepoliaConfig {
+contract PrivateAuction is ZamaEthereumConfig {
     function version() external pure returns (string memory) {
         return "PrivateAuction/1.0.0";
     }
