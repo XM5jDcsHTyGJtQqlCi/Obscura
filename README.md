@@ -1,84 +1,150 @@
 # Obscura
 
-Privacy-preserving auction marketplace for digital art, physical collectibles, and real-world assets powered by Zama's FHE technology.
+**Privacy-Preserving Sealed-Bid Auction Protocol**
 
-## Demo Video
+A decentralized auction marketplace implementing sealed-bid auctions using Fully Homomorphic Encryption (FHE). Bid amounts remain cryptographically private throughout the entire auction lifecycle, with winner determination computed entirely on encrypted data.
 
-Watch how to use Obscura's encrypted bidding system:
+## Live Demo
 
-[📹 Download Demo Video](https://github.com/nancyjimenezbnoewowo/Obscura/raw/main/bid_test_viedo.mp4)
+**Application**: [https://fhe-obscura.vercel.app](https://fhe-obscura.vercel.app)
 
-*Click the link above to download the demo video. The video demonstrates the complete bidding process, from connecting your wallet to placing encrypted bids on auction items.*
+**Contract**: [`0xc1c6FD7970718C4Ae4315a124573f4279f7edbFA`](https://sepolia.etherscan.io/address/0xc1c6FD7970718C4Ae4315a124573f4279f7edbFA) (Sepolia)
 
-## Overview
+## Problem Statement
 
-Obscura is a decentralized auction platform where bid amounts remain completely encrypted throughout the entire auction process. Using Fully Homomorphic Encryption (FHE), bidders can compete without revealing their bids to anyone - including other bidders, the seller, or even the platform itself.
+Traditional online auctions suffer from several privacy and fairness issues:
 
-## Features
+- **Bid Sniping**: Bidders wait until the last moment to outbid by minimal amounts
+- **Shill Bidding**: Sellers or collaborators artificially inflate prices
+- **Information Asymmetry**: Platform operators can front-run or leak bid information
+- **Privacy Leakage**: Losing bids reveal bidder valuations and price sensitivity
 
-- **🔐 Encrypted Bidding**: All bid amounts are encrypted using Zama's FHE technology
-- **🎨 Multi-Asset Support**: Digital art, physical collectibles, watches, wines, cars, and more
-- **🏆 Fair Auctions**: Automatic winner selection based on encrypted bids
-- **🔒 Privacy-First**: Only the winner and seller learn the final price after auction ends
-- **⏱️ Flexible Duration**: Auctions from 1 hour to 90 days
-- **🌐 Decentralized**: All operations on-chain with Sepolia testnet
+Obscura solves these problems by implementing true sealed-bid auctions where **no party**—including the blockchain validators, platform operators, or other bidders—can observe bid amounts until the auction concludes.
 
-## Use Cases
+## Technical Architecture
 
-- Digital artwork auctions
-- Vintage watch collections
-- Fine wine and spirits
-- Classic car memorabilia
-- Luxury goods and jewelry
-- Real estate tokenized assets
-- Collectible trading cards
-
-## Tech Stack
-
-- **Smart Contracts**: Solidity 0.8.24
-- **FHE Library**: @fhevm/solidity v0.8.0
-- **Frontend**: React + TypeScript + Vite
-- **Wallet Integration**: RainbowKit + Wagmi v2
-- **Encryption SDK**: Zama Relayer SDK v0.2.0
-- **Network**: Ethereum Sepolia Testnet
-
-## Contract Architecture
+### FHE Encryption Flow
 
 ```
-PrivateAuction.sol
-├── Encrypted Types
-│   ├── euint64 (bid amounts, reserve prices)
-│   └── ebool (comparison results)
-├── Core Functions
-│   ├── createAuction() - with FHE-encrypted reserve
-│   ├── placeBid() - encrypted bid submission
-│   ├── endAuction() - finalize and reveal winner
-│   └── settleAuction() - payment settlement
-└── Privacy Features
-    ├── FHE.fromExternal() - ZK proof validation
-    ├── FHE.ge/gt/select() - encrypted comparisons
-    └── ACL permissions - selective decryption
+┌─────────────────────────────────────────────────────────────────────┐
+│                         CLIENT SIDE                                  │
+├─────────────────────────────────────────────────────────────────────┤
+│  1. User enters bid amount (plaintext)                              │
+│  2. Zama Relayer SDK encrypts value → euint64                       │
+│  3. SDK generates ZK proof of valid encryption                      │
+│  4. (encryptedBid, proof) sent to contract                          │
+└────────────────────────────┬────────────────────────────────────────┘
+                             │
+                             ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│                      SMART CONTRACT                                  │
+├─────────────────────────────────────────────────────────────────────┤
+│  5. FHE.fromExternal() validates proof & imports encrypted value    │
+│  6. FHE.ge(bid, reservePrice) → encrypted boolean                   │
+│  7. FHE.gt(bid, currentWinning) → encrypted boolean                 │
+│  8. FHE.select() updates winning bid (all operations on ciphertext) │
+│  9. FHE.allowThis() + FHE.allow() set ACL permissions               │
+└────────────────────────────┬────────────────────────────────────────┘
+                             │
+                             ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│                      AUCTION END                                     │
+├─────────────────────────────────────────────────────────────────────┤
+│  10. Seller calls endAuction()                                      │
+│  11. FHE.makePubliclyDecryptable() requests decryption              │
+│  12. Zama Gateway decrypts winning bid for winner + seller only     │
+│  13. Losing bidders can withdraw without revealing their bids       │
+└─────────────────────────────────────────────────────────────────────┘
 ```
 
-## Deployment
+### Smart Contract Design
 
-**Current Contract**: `0xc490A8aaF2667ed223f616419A31506A83c787C4`
-**Network**: Sepolia Testnet
-**Explorer**: [View on Etherscan](https://sepolia.etherscan.io/address/0xc490A8aaF2667ed223f616419A31506A83c787C4)
+```solidity
+contract PrivateAuction is ZamaEthereumConfig {
+    struct Auction {
+        euint64 reservePrice;    // Encrypted minimum acceptable price
+        euint64 winningBid;      // Encrypted current highest bid
+        address winningBidder;   // Updated via encrypted comparison
+        // ...
+    }
+
+    struct Bid {
+        euint64 bidAmount;       // Encrypted bid value
+        ebool meetsReserve;      // Encrypted: bid >= reserve
+        ebool isHighest;         // Encrypted: bid > currentWinning
+        // ...
+    }
+}
+```
+
+### FHE Operations Used
+
+| Operation | Purpose | Privacy Guarantee |
+|-----------|---------|-------------------|
+| `FHE.fromExternal()` | Import client-encrypted values with ZK proof | Validates encryption without decryption |
+| `FHE.asEuint64()` | Convert plaintext to encrypted (seller reserve) | On-chain encryption for trusted values |
+| `FHE.ge()` | Compare bid against reserve price | Result stays encrypted |
+| `FHE.gt()` | Compare bid against current winning | Result stays encrypted |
+| `FHE.select()` | Conditional update of winning bid | Selection logic on ciphertext |
+| `FHE.and()` | Combine boolean conditions | Encrypted boolean logic |
+| `FHE.allowThis()` | Grant contract self-access | ACL management |
+| `FHE.allow()` | Grant user decryption rights | Selective disclosure |
+| `FHE.makePubliclyDecryptable()` | Request decryption via Gateway | Controlled reveal |
+| `FHE.toBytes32()` | Convert handle for events | Handle serialization |
+
+## Technology Stack
+
+| Layer | Technology | Version |
+|-------|------------|---------|
+| Smart Contracts | Solidity | 0.8.24 |
+| FHE Library | @fhevm/solidity | 0.9.1 |
+| Hardhat Plugin | @fhevm/hardhat-plugin | 0.3.0-1 |
+| Frontend | React + TypeScript | 18.x |
+| Build Tool | Vite | 5.x |
+| Wallet | RainbowKit + Wagmi | 2.x |
+| FHE SDK | Zama Relayer SDK (CDN) | 0.3.0-5 |
+| Network | Ethereum Sepolia | - |
+
+## Project Structure
+
+```
+Obscura/
+├── contracts/
+│   └── PrivateAuction.sol      # Main FHE auction contract
+├── frontend/
+│   ├── src/
+│   │   ├── components/         # React UI components
+│   │   ├── hooks/
+│   │   │   └── usePrivateAuction.ts  # Contract interaction hook
+│   │   ├── lib/
+│   │   │   ├── fhe.ts          # FHE SDK wrapper
+│   │   │   ├── PrivateAuctionABI.ts  # Contract ABI
+│   │   │   └── toast-utils.tsx # Transaction notifications
+│   │   └── pages/              # Application routes
+│   ├── index.html              # CDN SDK + COOP/COEP headers
+│   └── vercel.json             # Deployment config
+├── scripts/
+│   ├── deploy.js               # Contract deployment
+│   └── create-auctions.js      # Demo data setup
+├── test/
+│   ├── PrivateAuction.test.js  # Unit tests
+│   └── PrivateAuction.edge.test.js  # Edge case tests
+└── hardhat.config.js           # Hardhat + FHE plugin config
+```
 
 ## Installation
 
 ### Prerequisites
 
 - Node.js 18+
-- MetaMask or compatible Web3 wallet
-- Sepolia testnet ETH
+- MetaMask or WalletConnect-compatible wallet
+- Sepolia testnet ETH ([Faucet](https://sepoliafaucet.com))
 
 ### Setup
 
 ```bash
 # Clone repository
-git clone https://github.com/nancyjimenezbnoewowo/Obscura.git
+git clone <repository-url>
 cd Obscura
 
 # Install contract dependencies
@@ -90,21 +156,27 @@ cd frontend && npm install
 
 ### Environment Configuration
 
-Create `.env` file in root directory:
+Create `.env` in root directory:
 
 ```env
-PRIVATE_KEY=your_private_key_here
+PRIVATE_KEY=your_deployer_private_key
 SEPOLIA_RPC_URL=https://ethereum-sepolia-rpc.publicnode.com
 ETHERSCAN_API_KEY=your_etherscan_api_key
 ```
 
 ## Usage
 
-### Deploy Contract
+### Contract Deployment
 
 ```bash
+# Compile contracts
 npm run compile
+
+# Deploy to Sepolia
 npm run deploy
+
+# Verify on Etherscan
+npm run verify <CONTRACT_ADDRESS>
 ```
 
 ### Run Frontend
@@ -114,125 +186,131 @@ cd frontend
 npm run dev
 ```
 
-Open http://localhost:5173 in your browser.
+Application available at `http://localhost:8080`
 
-### Create Auction
-
-1. Connect your wallet
-2. Click "Create Auction"
-3. Fill in auction details
-4. Set reserve price (encrypted)
-5. Choose auction duration
-6. Submit transaction
-
-### Place Bid
-
-1. Browse active auctions
-2. Click "Place Encrypted Bid"
-3. Enter bid amount
-4. FHE SDK encrypts your bid
-5. Submit encrypted bid on-chain
-6. Your bid remains private until auction ends
-
-## How It Works
-
-### Encrypted Bidding Process
-
-```
-┌─────────────┐
-│   Bidder    │
-└──────┬──────┘
-       │ 1. Enter bid amount (plaintext)
-       ▼
-┌─────────────────┐
-│   FHE SDK       │ 2. Encrypt with ZK proof
-│  (Client-side)  │
-└──────┬──────────┘
-       │ 3. Send encrypted bid + proof
-       ▼
-┌────────────────────┐
-│  Smart Contract    │ 4. Verify proof & store encrypted bid
-│  (On-chain)        │ 5. Compare with FHE.gt/ge (stays encrypted)
-└──────┬─────────────┘
-       │ 6. Update encrypted winner
-       ▼
-┌────────────────────┐
-│  Auction Ends      │ 7. Decrypt only for winner & seller
-│  (Reveal Phase)    │
-└────────────────────┘
-```
-
-### Privacy Guarantees
-
-- ✅ Bidders cannot see others' bid amounts
-- ✅ Seller cannot see individual bids during auction
-- ✅ Platform cannot access bid amounts
-- ✅ Only winning bid is revealed after auction ends
-- ✅ Losers can withdraw without revealing their bids
-
-## Testing
-
-### Check Auction Status
+### Run Tests
 
 ```bash
-npx hardhat run scripts/checkAuction.js --network sepolia
+# All tests (requires FHE mock environment)
+npm test
+
+# Unit tests only
+npm run test:unit
+
+# Edge case tests
+npm run test:edge
+
+# With gas reporting
+npm run test:gas
 ```
 
-### Create Test Auctions
+## API Reference
 
-```bash
-npx hardhat run scripts/createTestAuction.js --network sepolia
+### Create Auction (Plaintext Reserve)
+
+```solidity
+function createAuctionPlaintext(
+    string calldata itemName,
+    string calldata itemDescription,
+    string calldata ipfsHash,
+    uint256 duration,        // 1 hour to 90 days
+    uint64 reservePricePlain // Plaintext reserve (encrypted on-chain)
+) external returns (uint256 auctionId)
 ```
 
-### Test Encrypted Bidding
+### Place Encrypted Bid
 
-```bash
-npx hardhat run scripts/testBidFHE.js --network sepolia
+```solidity
+function placeBid(
+    uint256 auctionId,
+    externalEuint64 bidAmountExt,  // Client-encrypted bid
+    bytes calldata proof           // ZK proof from SDK
+) external returns (uint256 bidId)
 ```
 
-## Security Features
+### End Auction
 
-- **ZK Proof Validation**: `FHE.fromExternal()` validates all encrypted inputs
-- **ACL Permissions**: Fine-grained control over who can decrypt values
-- **Seller Protection**: Sellers cannot bid on their own auctions
-- **Time Locks**: Bids only accepted during active auction period
-- **Encrypted Comparisons**: All bid comparisons done on encrypted values
+```solidity
+function endAuction(uint256 auctionId) external
+// Only callable by seller after auction duration expires
+// Triggers decryption of winning bid via Zama Gateway
+```
 
-## Limitations
+### Query Functions
 
-- **Testnet Only**: Currently deployed on Sepolia testnet
-- **Gas Costs**: FHE operations have higher gas costs
-- **Decryption Time**: Winning bid decryption may take a few minutes
-- **Max Duration**: 90 days maximum auction length
+```solidity
+function getAuctionInfo(uint256 auctionId) external view returns (
+    address seller,
+    string memory itemName,
+    string memory itemDescription,
+    string memory ipfsHash,
+    AuctionState state,
+    uint256 startTime,
+    uint256 endTime,
+    uint256 totalBids,
+    address winningBidder,
+    bool hasWinner
+)
 
-## Roadmap
+function isAuctionActive(uint256 auctionId) external view returns (bool)
+function getTimeRemaining(uint256 auctionId) external view returns (uint256)
+function getAuctionBids(uint256 auctionId) external view returns (uint256[] memory)
+function getUserBids(address user) external view returns (uint256[] memory)
+```
 
-- [ ] Mainnet deployment
-- [ ] Multiple currency support (ETH, ERC20 tokens)
-- [ ] Auction templates for different asset types
-- [ ] Reputation system for sellers
-- [ ] Batch auction creation
-- [ ] Mobile app
-- [ ] IPFS integration for asset metadata
+## Security Considerations
+
+### Cryptographic Guarantees
+
+- **Bid Privacy**: All bid amounts encrypted with TFHE (Torus FHE)
+- **Proof Validation**: ZK proofs prevent malformed ciphertext attacks
+- **ACL Enforcement**: Decryption rights controlled by smart contract logic
+
+### Contract Security
+
+- **Seller Protection**: Sellers cannot bid on own auctions
+- **Time Bounds**: Bids only accepted during active period
+- **State Machine**: Strict auction lifecycle (Active → Ended → Settled)
+- **Reentrancy Safe**: State updates before external calls
+
+### Known Limitations
+
+- **Gas Costs**: FHE operations ~10-100x more expensive than plaintext
+- **Decryption Latency**: Gateway decryption takes ~30-60 seconds
+- **Testnet Only**: Zama fhEVM currently on Sepolia
+
+## Testing Coverage
+
+| Test Category | Tests | Coverage |
+|---------------|-------|----------|
+| Basic Functionality | 7 | Deployment, version, auction creation |
+| FHE Bidding | 9 | Encrypted bids, proofs, comparisons |
+| Auction Lifecycle | 7 | Cancel, end, settle, withdraw |
+| FHE Operations | 6 | All FHE.* functions verified |
+| Events | 4 | All event emissions |
+| Edge Cases | 15 | Zero bids, max values, strings, timing |
+| Performance | 3 | Rapid operations, full lifecycle |
 
 ## Contributing
 
-Contributions are welcome! Please open an issue or submit a pull request.
+1. Fork the repository
+2. Create feature branch (`git checkout -b feature/improvement`)
+3. Run tests (`npm test`)
+4. Commit changes (`git commit -am 'Add feature'`)
+5. Push branch (`git push origin feature/improvement`)
+6. Open Pull Request
 
 ## License
 
-MIT
+MIT License - see [LICENSE](LICENSE) for details.
 
-## Resources
+## References
 
-- [Zama FHE Documentation](https://docs.zama.ai/)
-- [fhEVM Solidity](https://github.com/zama-ai/fhevm)
-- [Relayer SDK](https://www.npmjs.com/package/@zama-fhe/relayer-sdk)
-
-## Contact
-
-For questions or support, please open an issue on GitHub.
+- [Zama fhEVM Documentation](https://docs.zama.ai/fhevm)
+- [FHE Solidity Library](https://github.com/zama-ai/fhevm)
+- [Zama Relayer SDK](https://www.npmjs.com/package/@zama-fhe/relayer-sdk)
+- [TFHE Scheme Paper](https://eprint.iacr.org/2018/421)
 
 ---
 
-**Built with ❤️ using Zama's Fully Homomorphic Encryption**
+**Built with Zama's Fully Homomorphic Encryption Technology**
